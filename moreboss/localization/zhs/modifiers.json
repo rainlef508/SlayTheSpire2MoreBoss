@@ -1,0 +1,14 @@
+{
+  "MORE_BOSS_GOOD_MODIFIER.title": "第一层额外首领",
+  "MORE_BOSS_GOOD_MODIFIER.description": "在第一层添加一个额外的BOSS。",
+  "MORE_BOSS_EXTRA_MODIFIER.title": "第三层额外首领",
+  "MORE_BOSS_EXTRA_MODIFIER.description": "在第三层添加一个额外的BOSS。",
+  "MORE_BOSS_DOUBLE_FINAL_BOSS_MODIFIER.title": "双倍最终boss！",
+  "MORE_BOSS_DOUBLE_FINAL_BOSS_MODIFIER.description": "双倍最终boss！",
+  "MORE_BOSS_BAD_MODIFIER.title": "第二层额外首领",
+  "MORE_BOSS_BAD_MODIFIER.description": "在第二层添加一个额外的BOSS。",
+  "MORE_BOSS_NO_EXTRA_BOSS_REWARDS_MODIFIER.title": "无额外首领奖励",
+  "MORE_BOSS_NO_EXTRA_BOSS_REWARDS_MODIFIER.description": "取消额外boss的奖励。",
+  "MORE_BOSS_UNITY_MODIFIER.title": "团结！",
+  "MORE_BOSS_UNITY_MODIFIER.description": "每有一名玩家死去，随机一名玩家失去奖励。"
+}
