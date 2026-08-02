@@ -5,9 +5,9 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Random;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
-using Moreboss.Scripts.Patches;
+using MoreBakaOptions.Scripts.Patches;
 
-namespace Moreboss.Scripts.Modifiers;
+namespace MoreBakaOptions.Scripts.Modifiers;
 
 public sealed class MoreBossUnityModifier : ModifierModel
 {
@@ -49,6 +49,6 @@ public sealed class MoreBossUnityModifier : ModifierModel
         var coord = RunState.CurrentMapCoord;
         var col = coord?.col ?? -1;
         var row = coord?.row ?? -1;
-        return $"moreboss_unity_reward_penalty_{RunState.CurrentActIndex}_{RunState.ActFloor}_{RunState.CurrentRoomCount}_{room.Id}_{col}_{row}";
+        return $"MoreBakaOptions_unity_reward_penalty_{RunState.CurrentActIndex}_{RunState.ActFloor}_{RunState.CurrentRoomCount}_{room.Id}_{col}_{row}";
     }
 }

@@ -1,0 +1,14 @@
+{
+  "GRASP_POWER.description": "卡牌被沉重影响。",
+  "GRASP_POWER.title": "紧握",
+  "HUNGER_POWER.description": "攻击牌和技能牌被吞噬。",
+  "HUNGER_POWER.title": "饥饿",
+  "SCRUTINY_POWER.description": "除自然抽牌外，无法抽牌。",
+  "SCRUTINY_POWER.title": "细看",
+  "MORE_BOSS_FACING_POWER.title": "迎敌",
+  "MORE_BOSS_FACING_POWER.description": "当你使用牌或药水指定怪物为目标时，转向该怪物所在组。正面的怪物组对你造成的伤害降低50%；背面的怪物组造成正常伤害。",
+  "MORE_BOSS_LEFT_GROUP_POWER.title": "左侧首领组",
+  "MORE_BOSS_LEFT_GROUP_POWER.description": "该怪物属于左侧首领组。位于一名玩家的正面时，对该玩家造成的伤害降低50%；位于其背面时造成正常伤害。",
+  "MORE_BOSS_RIGHT_GROUP_POWER.title": "右侧首领组",
+  "MORE_BOSS_RIGHT_GROUP_POWER.description": "该怪物属于右侧首领组。位于一名玩家的正面时，对该玩家造成的伤害降低50%；位于其背面时造成正常伤害。"
+}

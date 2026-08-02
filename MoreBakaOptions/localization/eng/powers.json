@@ -1,0 +1,14 @@
+{
+  "GRASP_POWER.description": "Cards are Weighted.",
+  "GRASP_POWER.title": "Grasp",
+  "HUNGER_POWER.description": "Attacks and Skills are Devoured.",
+  "HUNGER_POWER.title": "Hunger",
+  "SCRUTINY_POWER.description": "Cards cannot be drawn except by natural draw.",
+  "SCRUTINY_POWER.title": "Scrutiny",
+  "MORE_BOSS_FACING_POWER.title": "Facing",
+  "MORE_BOSS_FACING_POWER.description": "When you target a monster with a card or potion, turn toward that monster's group. Monsters in front deal 50% less damage to you; monsters behind deal normal damage.",
+  "MORE_BOSS_LEFT_GROUP_POWER.title": "Left Boss Group",
+  "MORE_BOSS_LEFT_GROUP_POWER.description": "This monster belongs to the left boss group. It deals 50% less damage to a player while in front of that player, and normal damage while behind.",
+  "MORE_BOSS_RIGHT_GROUP_POWER.title": "Right Boss Group",
+  "MORE_BOSS_RIGHT_GROUP_POWER.description": "This monster belongs to the right boss group. It deals 50% less damage to a player while in front of that player, and normal damage while behind."
+}

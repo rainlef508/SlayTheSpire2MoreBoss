@@ -4,9 +4,9 @@ using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Random;
 using MegaCrit.Sts2.Core.Runs;
-using Moreboss.Scripts.Patches;
+using MoreBakaOptions.Scripts.Patches;
 
-namespace Moreboss.Scripts.Modifiers;
+namespace MoreBakaOptions.Scripts.Modifiers;
 
 public sealed class MoreBossExtraModifier : ExtraBossModifierBase
 {
@@ -23,6 +23,11 @@ public sealed class MoreBossExtraModifier : ExtraBossModifierBase
 
     public static bool TryEnsureThirdBossRegistered(IRunState runState, ActMap map, int actIndex)
     {
+        if (actIndex == ActIndex && runState.Acts.Count > actIndex)
+        {
+            ExtraBossState.RegisterActBosses(runState.Acts[actIndex], map);
+        }
+
         if (ExtraBossState.TryGetThirdBoss(map, out _))
         {
             return true;
@@ -47,7 +52,7 @@ public sealed class MoreBossExtraModifier : ExtraBossModifierBase
             .Where(encounter => encounter != null)
             .Select(encounter => encounter!.Id)
             .ToHashSet();
-        var bossOptions = act.AllBossEncounters
+        var bossOptions = DoormakerBossPool.GetBossEncounters(runState, act, actIndex)
             .Where(encounter => !excludedBosses.Contains(encounter.Id))
             .OrderBy(encounter => encounter.Id.ToString())
             .ToList();
@@ -56,7 +61,7 @@ public sealed class MoreBossExtraModifier : ExtraBossModifierBase
             return false;
         }
 
-        var rng = new Rng(runState.Rng.Seed, "moreboss_act_3_extra_boss");
+        var rng = new Rng(runState.Rng.Seed, "MoreBakaOptions_act_3_extra_boss");
         var extraBoss = rng.NextItem(bossOptions);
         if (extraBoss == null)
         {

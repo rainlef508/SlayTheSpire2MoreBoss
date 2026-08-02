@@ -6,7 +6,7 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Monsters;
 using MegaCrit.Sts2.Core.Rooms;
 
-namespace Moreboss.Scripts.Patches;
+namespace MoreBakaOptions.Scripts.Patches;
 
 public sealed class ExtraBossData
 {
@@ -42,6 +42,7 @@ public static class ExtraBossState
     private static readonly ConditionalWeakTable<ActMap, ExtraBossData> ThirdBossByMap = new();
     private static readonly ConditionalWeakTable<MapPoint, ExtraBossData> ThirdBossByPoint = new();
     private static readonly ConditionalWeakTable<MapPoint, ExtraBossData> ModExtraBossByPoint = new();
+    private static readonly ConditionalWeakTable<MapPoint, ExtraBossData> BossEncounterByPoint = new();
     private static readonly ConditionalWeakTable<RoomSet, ExtraBossData> ThirdBossByRooms = new();
     private static readonly ConditionalWeakTable<ActMap, DoubleFinalBossData> DoubleFinalBossByMap = new();
     private static readonly ConditionalWeakTable<MapPoint, DoubleFinalBossData> DoubleFinalBossByPoint = new();
@@ -49,6 +50,8 @@ public static class ExtraBossState
     private static readonly ConditionalWeakTable<MonsterModel, DoubleFinalBossCompanionData> CompanionEncounterByMonster = new();
     private static readonly AccessTools.FieldRef<ActModel, RoomSet> RoomsRef =
         AccessTools.FieldRefAccess<ActModel, RoomSet>("_rooms");
+    private static readonly AccessTools.FieldRef<RoomSet, int> BossEncountersVisitedRef =
+        AccessTools.FieldRefAccess<RoomSet, int>("bossEncountersVisited");
 
     public static void RegisterSecondBoss(ActMap map, EncounterModel encounter)
     {
@@ -60,6 +63,40 @@ public static class ExtraBossState
         var data = new ExtraBossData(map.SecondBossMapPoint, encounter);
         ModExtraBossByPoint.Remove(map.SecondBossMapPoint);
         ModExtraBossByPoint.Add(map.SecondBossMapPoint, data);
+        RegisterBossEncounter(map.SecondBossMapPoint, encounter);
+    }
+
+    public static void RegisterActBosses(ActModel act, ActMap map)
+    {
+        if (map.BossMapPoint == null || act.BossEncounter == null)
+        {
+            return;
+        }
+
+        if (map.SecondBossMapPoint != null &&
+            SameCoord(map.BossMapPoint.coord, map.SecondBossMapPoint.coord))
+        {
+            var rooms = RoomsRef(act);
+            var encounter = BossEncountersVisitedRef(rooms) > 0 && act.SecondBossEncounter != null
+                ? act.SecondBossEncounter
+                : act.BossEncounter;
+            RegisterBossEncounter(map.BossMapPoint, encounter);
+            return;
+        }
+
+        RegisterBossEncounter(map.BossMapPoint, act.BossEncounter);
+
+        if (map.SecondBossMapPoint != null && act.SecondBossEncounter != null)
+        {
+            RegisterBossEncounter(map.SecondBossMapPoint, act.SecondBossEncounter);
+        }
+    }
+
+    public static void RegisterBossEncounter(MapPoint point, EncounterModel encounter)
+    {
+        var data = new ExtraBossData(point, encounter);
+        BossEncounterByPoint.Remove(point);
+        BossEncounterByPoint.Add(point, data);
     }
 
     public static void RegisterThirdBoss(ActModel act, ActMap map, EncounterModel encounter)
@@ -76,6 +113,10 @@ public static class ExtraBossState
                          new MapPoint(thirdCoord.col, thirdCoord.row);
         thirdPoint.PointType = MapPointType.Boss;
         thirdPoint.CanBeModified = false;
+        foreach (var child in thirdPoint.Children.ToList())
+        {
+            thirdPoint.RemoveChildPoint(child);
+        }
 
         var data = new ExtraBossData(thirdPoint, encounter);
         ThirdBossByMap.Remove(map);
@@ -84,6 +125,7 @@ public static class ExtraBossState
         ThirdBossByPoint.Add(thirdPoint, data);
         ModExtraBossByPoint.Remove(thirdPoint);
         ModExtraBossByPoint.Add(thirdPoint, data);
+        RegisterBossEncounter(thirdPoint, encounter);
 
         var rooms = RoomsRef(act);
         ThirdBossByRooms.Remove(rooms);
@@ -95,6 +137,19 @@ public static class ExtraBossState
         if (!TryGetThirdBoss(map, out var data) || map.SecondBossMapPoint == null)
         {
             return;
+        }
+
+        foreach (var point in map.GetAllMapPoints())
+        {
+            if (SameCoord(point.coord, map.SecondBossMapPoint.coord))
+            {
+                continue;
+            }
+
+            foreach (var child in point.Children.Where(child => SameCoord(child.coord, data.Point.coord)).ToList())
+            {
+                point.RemoveChildPoint(child);
+            }
         }
 
         if (!map.SecondBossMapPoint.Children.Any(point => SameCoord(point.coord, data.Point.coord)))
@@ -143,6 +198,13 @@ public static class ExtraBossState
     public static bool TryGetThirdBoss(MapPoint point, out ExtraBossData data)
     {
         return ThirdBossByPoint.TryGetValue(point, out data);
+    }
+
+    public static bool TryGetBossEncounter(MapPoint point, out ExtraBossData data)
+    {
+        return BossEncounterByPoint.TryGetValue(point, out data) ||
+               ThirdBossByPoint.TryGetValue(point, out data) ||
+               ModExtraBossByPoint.TryGetValue(point, out data);
     }
 
     public static bool TryGetThirdBoss(RoomSet rooms, out ExtraBossData data)

@@ -4,9 +4,9 @@ using System.Linq;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
-using Moreboss.Scripts.Modifiers;
+using MoreBakaOptions.Scripts.Modifiers;
 
-namespace Moreboss.Scripts.Patches;
+namespace MoreBakaOptions.Scripts.Patches;
 
 [HarmonyPatch]
 public static class ModifierPatches
@@ -15,10 +15,14 @@ public static class ModifierPatches
     [
         typeof(MoreBossGoodModifier),
         typeof(MoreBossBadModifier),
+        typeof(MoreBossDoormakerModifier),
         typeof(MoreBossExtraModifier),
         typeof(MoreBossDoubleFinalBossModifier),
         typeof(MoreBossUnityModifier),
-        typeof(MoreBossNoExtraBossRewardsModifier)
+        typeof(MoreBossNoExtraBossRewardsModifier),
+        typeof(MoreBakaSealedDraftModifier),
+        typeof(MoreBakaTakeItModifier),
+        typeof(MoreBossNeowModifier)
     ];
 
     [HarmonyPatch(typeof(ModelDb), nameof(ModelDb.GoodModifiers), MethodType.Getter)]
@@ -26,6 +30,9 @@ public static class ModifierPatches
     public static void AddGoodModifier(ref IReadOnlyList<ModifierModel> __result)
     {
         EnsureRegistered();
+        AddModifier<MoreBakaSealedDraftModifier>(ref __result);
+        AddModifier<MoreBakaTakeItModifier>(ref __result);
+        AddModifier<MoreBossNeowModifier>(ref __result);
     }
 
     [HarmonyPatch(typeof(ModelDb), nameof(ModelDb.BadModifiers), MethodType.Getter)]
@@ -35,6 +42,7 @@ public static class ModifierPatches
         EnsureRegistered();
         AddModifier<MoreBossGoodModifier>(ref __result);
         AddModifier<MoreBossBadModifier>(ref __result);
+        AddModifier<MoreBossDoormakerModifier>(ref __result);
         AddModifier<MoreBossExtraModifier>(ref __result);
         AddModifier<MoreBossDoubleFinalBossModifier>(ref __result);
         AddModifier<MoreBossUnityModifier>(ref __result);

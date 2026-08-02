@@ -1,0 +1,7 @@
+{
+  "DEVOURED.description": "这张牌具有消耗。",
+  "DEVOURED.title": "吞噬",
+  "WEIGHTED.description": "打出这张牌时失去 {Amount} 点能量。",
+  "WEIGHTED.extraCardText": "失去 {Amount} 点能量。",
+  "WEIGHTED.title": "沉重"
+}

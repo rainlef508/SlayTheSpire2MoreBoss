@@ -3,9 +3,9 @@ using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
-using Moreboss.Scripts.Patches;
+using MoreBakaOptions.Scripts.Patches;
 
-namespace Moreboss.Scripts.Modifiers;
+namespace MoreBakaOptions.Scripts.Modifiers;
 
 public sealed class MoreBossNoExtraBossRewardsModifier : ModifierModel
 {

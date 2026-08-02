@@ -9,7 +9,7 @@ using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Random;
 
-namespace Moreboss.Scripts.Patches;
+namespace MoreBakaOptions.Scripts.Patches;
 
 internal static class UnityRewardPenaltyState
 {

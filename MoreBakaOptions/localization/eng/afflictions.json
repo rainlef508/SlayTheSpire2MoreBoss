@@ -1,0 +1,7 @@
+{
+  "DEVOURED.description": "This card has Exhaust.",
+  "DEVOURED.title": "Devoured",
+  "WEIGHTED.description": "Lose {Amount} Energy when this card is played.",
+  "WEIGHTED.extraCardText": "Lose {Amount} Energy.",
+  "WEIGHTED.title": "Weighted"
+}

@@ -1,6 +1,6 @@
-﻿Microsoft Visual Studio Solution File, Format Version 12.00
+Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio 2012
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "moreboss", "moreboss.csproj", "{3B462E3D-E866-482C-B324-DB4946F7089B}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MoreBakaOptions", "MoreBakaOptions.csproj", "{3B462E3D-E866-482C-B324-DB4946F7089B}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

@@ -1,4 +1,4 @@
-namespace Moreboss.Scripts.Modifiers;
+namespace MoreBakaOptions.Scripts.Modifiers;
 
 public sealed class MoreBossBadModifier : ExtraBossModifierBase
 {

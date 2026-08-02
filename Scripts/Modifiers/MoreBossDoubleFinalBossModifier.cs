@@ -4,9 +4,9 @@ using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Random;
 using MegaCrit.Sts2.Core.Runs;
-using Moreboss.Scripts.Patches;
+using MoreBakaOptions.Scripts.Patches;
 
-namespace Moreboss.Scripts.Modifiers;
+namespace MoreBakaOptions.Scripts.Modifiers;
 
 public sealed class MoreBossDoubleFinalBossModifier : ModifierModel
 {
@@ -40,17 +40,34 @@ public sealed class MoreBossDoubleFinalBossModifier : ModifierModel
             return;
         }
 
-        var bossOptions = act.AllBossEncounters
-            .Where(encounter => encounter.Id != primaryEncounter.Id)
+        var excludedBosses = new[] { act.BossEncounter, act.SecondBossEncounter, primaryEncounter }
+            .Where(encounter => encounter != null)
+            .Select(encounter => encounter!.Id)
+            .ToHashSet();
+        if (ExtraBossState.TryGetThirdBoss(map, out var thirdBoss))
+        {
+            excludedBosses.Add(thirdBoss.Encounter.Id);
+        }
+
+        var bossOptions = DoormakerBossPool.GetBossEncounters(runState, act, actIndex)
+            .Where(encounter => !excludedBosses.Contains(encounter.Id))
             .OrderBy(encounter => encounter.Id.ToString())
             .ToList();
+        if (bossOptions.Count == 0)
+        {
+            bossOptions = DoormakerBossPool.GetBossEncounters(runState, act, actIndex)
+                .Where(encounter => encounter.Id != primaryEncounter.Id)
+                .OrderBy(encounter => encounter.Id.ToString())
+                .ToList();
+        }
+
         if (bossOptions.Count == 0)
         {
             Log.Warn("MoreBossDoubleFinalBossModifier could not find a companion boss for the final boss node.");
             return;
         }
 
-        var rng = new Rng(runState.Rng.Seed, "moreboss_act_3_double_final_boss");
+        var rng = new Rng(runState.Rng.Seed, "MoreBakaOptions_act_3_double_final_boss");
         var companionEncounter = rng.NextItem(bossOptions);
         if (companionEncounter == null)
         {

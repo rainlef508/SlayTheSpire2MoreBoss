@@ -14,15 +14,14 @@ using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves.Runs;
-using Moreboss.Scripts.Modifiers;
+using MoreBakaOptions.Scripts.Doormaker;
+using MoreBakaOptions.Scripts.Modifiers;
 
-namespace Moreboss.Scripts.Patches;
+namespace MoreBakaOptions.Scripts.Patches;
 
 [HarmonyPatch]
 public static class ThirdBossPatches
 {
-    private static readonly AccessTools.FieldRef<RoomSet, int> BossEncountersVisitedRef =
-        AccessTools.FieldRefAccess<RoomSet, int>("bossEncountersVisited");
     private static readonly AccessTools.FieldRef<NMapScreen, Control> PointsRef =
         AccessTools.FieldRefAccess<NMapScreen, Control>("_points");
     private static readonly AccessTools.FieldRef<NMapScreen, IRunState> RunStateRef =
@@ -123,6 +122,11 @@ public static class ThirdBossPatches
     {
         try
         {
+            if (!ShouldHandleAct3BossMap(__instance, value))
+            {
+                return;
+            }
+
             _ = MoreBossExtraModifier.TryEnsureThirdBossRegistered(__instance, value);
         }
         catch (Exception ex)
@@ -132,8 +136,8 @@ public static class ThirdBossPatches
     }
 
     [HarmonyPatch(typeof(RoomSet), "get_NextBossEncounter")]
-    [HarmonyPostfix]
-    public static void GetThirdBossEncounter(RoomSet __instance, ref EncounterModel __result)
+    [HarmonyPrefix]
+    public static bool GetThirdBossEncounter(RoomSet __instance, ref EncounterModel __result)
     {
         var runState = TryRestoreThirdBossFromCurrentRun();
         if (runState != null &&
@@ -141,14 +145,11 @@ public static class ThirdBossPatches
             IsAtMapPoint(runState, currentMapData.Point))
         {
             __result = currentMapData.Encounter;
-            return;
+            Log.Info($"Using registered third boss encounter {__result.Id} for current map point.");
+            return false;
         }
 
-        if (BossEncountersVisitedRef(__instance) >= 2 &&
-            ExtraBossState.TryGetThirdBoss(__instance, out var data))
-        {
-            __result = data.Encounter;
-        }
+        return true;
     }
 
     [HarmonyPatch(typeof(NRewardsScreen), "OnProceedButtonPressed")]
@@ -161,8 +162,18 @@ public static class ThirdBossPatches
         }
 
         var runState = RewardsScreenRunStateRef(__instance);
+        if (!ShouldHandleAct3BossMap(runState, runState.Map))
+        {
+            return true;
+        }
+
         var map = runState.Map;
         _ = MoreBossExtraModifier.TryEnsureThirdBossRegistered(runState, map);
+        if (runState.CurrentActIndex < runState.Acts.Count)
+        {
+            ExtraBossState.RegisterActBosses(runState.Acts[runState.CurrentActIndex], map);
+        }
+
         var currentCoord = runState.CurrentMapCoord;
         if (!ExtraBossState.TryGetThirdBoss(map, out _) ||
             map.SecondBossMapPoint == null ||
@@ -204,7 +215,19 @@ public static class ThirdBossPatches
                 return;
             }
 
+            if (!ShouldHandleAct3BossMap(runState, map))
+            {
+                return;
+            }
+
             _ = MoreBossExtraModifier.TryEnsureThirdBossRegistered(runState, map);
+            if (runState.CurrentActIndex < runState.Acts.Count)
+            {
+                ExtraBossState.RegisterActBosses(runState.Acts[runState.CurrentActIndex], map);
+            }
+
+            RefreshAllRegisteredBossIcons(__instance);
+
             if (!ExtraBossState.TryGetThirdBoss(map, out var data) || map.SecondBossMapPoint == null)
             {
                 return;
@@ -233,6 +256,7 @@ public static class ThirdBossPatches
 
                 dictionary[data.Point.coord] = thirdNode;
                 ConfigureThirdBossMapPoint(__instance, map, runState, points, thirdNode);
+                RefreshAllRegisteredBossIcons(__instance);
             }
         }
         catch (Exception ex)
@@ -249,7 +273,8 @@ public static class ThirdBossPatches
         {
             var runState = RunManager.Instance?.DebugOnlyGetState();
             if (runState == null ||
-                !runState.Modifiers.Any(modifier => modifier is MoreBossExtraModifier) ||
+                runState.CurrentActIndex != DoormakerBossPool.TargetActIndex ||
+                !runState.Modifiers.Any(modifier => modifier is MoreBossExtraModifier or MoreBossDoormakerModifier) ||
                 runState.CurrentActIndex >= runState.Acts.Count ||
                 !ReferenceEquals(runState.Acts[runState.CurrentActIndex], __instance))
             {
@@ -258,6 +283,7 @@ public static class ThirdBossPatches
 
             __result = __result
                 .Concat(__instance.AllBossEncounters.SelectMany(encounter => encounter.MapNodeAssetPaths))
+                .Concat(DoormakerAssets.AssetPaths)
                 .Distinct()
                 .ToList();
         }
@@ -359,6 +385,27 @@ public static class ThirdBossPatches
         }
     }
 
+    private static void RefreshAllRegisteredBossIcons(NMapScreen mapScreen)
+    {
+        try
+        {
+            if (MapPointDictionaryField.GetValue(mapScreen) is not IDictionary dictionary)
+            {
+                return;
+            }
+
+            foreach (var node in dictionary.Values.OfType<NBossMapPoint>())
+            {
+                RefreshRegisteredBossIcon(node, true);
+                RefreshDoormakerBossIcon(node, true);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Failed to refresh registered boss icons after map set: {ex}");
+        }
+    }
+
     [HarmonyPatch(typeof(SerializableActMap), nameof(SerializableActMap.FromActMap))]
     [HarmonyPostfix]
     public static void IncludeThirdBossInSerializedMap(ActMap map, ref SerializableActMap __result)
@@ -399,7 +446,7 @@ public static class ThirdBossPatches
         try
         {
             var runState = RunManager.Instance?.DebugOnlyGetState();
-            if (runState != null)
+            if (runState != null && ShouldHandleAct3BossMap(runState, runState.Map))
             {
                 _ = MoreBossExtraModifier.TryEnsureThirdBossRegistered(runState, runState.Map);
             }
@@ -432,12 +479,41 @@ public static class ThirdBossPatches
         }
     }
 
+    private static bool TryGetCurrentMapPoint(IRunState runState, out MapPoint point)
+    {
+        point = null!;
+        try
+        {
+            if (runState.CurrentMapPoint != null)
+            {
+                point = runState.CurrentMapPoint;
+                return true;
+            }
+
+            if (runState.CurrentMapCoord.HasValue &&
+                runState.Map != null &&
+                runState.Map.HasPoint(runState.CurrentMapCoord.Value))
+            {
+                point = runState.Map.GetPoint(runState.CurrentMapCoord.Value);
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not resolve current map point for boss encounter lookup: {ex.Message}");
+        }
+
+        return false;
+    }
+
     private static void TryRestoreThirdBossForMap(ActMap map)
     {
         try
         {
             var runState = RunManager.Instance?.DebugOnlyGetState();
-            if (runState != null && ReferenceEquals(runState.Map, map))
+            if (runState != null &&
+                ReferenceEquals(runState.Map, map) &&
+                ShouldHandleAct3BossMap(runState, map))
             {
                 _ = MoreBossExtraModifier.TryEnsureThirdBossRegistered(runState, map);
             }
@@ -452,7 +528,9 @@ public static class ThirdBossPatches
     [HarmonyPostfix]
     public static void RefreshThirdBossIcon(NBossMapPoint __instance)
     {
+        RefreshRegisteredBossIcon(__instance, false);
         RefreshThirdBossIcon(__instance, false);
+        RefreshDoormakerBossIcon(__instance, false);
     }
 
     [HarmonyPatch(typeof(NBossMapPoint), "RefreshColorInstantly")]
@@ -489,8 +567,16 @@ public static class ThirdBossPatches
                     spineSprite.Visible = false;
                 }
 
-                SetTexture(GetPlaceholderImage(mapPoint), data.Encounter.BossNodePath + ".png");
-                SetTexture(GetPlaceholderOutline(mapPoint), data.Encounter.BossNodePath + "_outline.png");
+                if (DoormakerAssets.IsDoormakerBoss(data.Encounter))
+                {
+                    SetTexture(GetPlaceholderImage(mapPoint), DoormakerAssets.BossIconTexturePath);
+                    SetTexture(GetPlaceholderOutline(mapPoint), DoormakerAssets.BossIconOutlineTexturePath);
+                }
+                else
+                {
+                    SetTexture(GetPlaceholderImage(mapPoint), data.Encounter.BossNodePath + ".png");
+                    SetTexture(GetPlaceholderOutline(mapPoint), data.Encounter.BossNodePath + "_outline.png");
+                }
             }
 
             if (refreshColor)
@@ -502,6 +588,58 @@ public static class ThirdBossPatches
         {
             Log.Error($"Failed to refresh third boss icon: {ex}");
         }
+    }
+
+    private static void RefreshRegisteredBossIcon(NBossMapPoint mapPoint, bool refreshColor)
+    {
+        try
+        {
+            if (!ExtraBossState.TryGetBossEncounter(mapPoint.Point, out var data))
+            {
+                return;
+            }
+
+            RefreshBossIcon(mapPoint, data.Encounter);
+
+            if (refreshColor)
+            {
+                RefreshThirdBossColorSafely(mapPoint);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Failed to refresh registered boss icon: {ex}");
+        }
+    }
+
+    private static void RefreshBossIcon(NBossMapPoint mapPoint, EncounterModel encounter)
+    {
+        if (encounter.BossNodeSpineResource != null)
+        {
+            RefreshSpineIcon(mapPoint, encounter);
+            return;
+        }
+
+        if (string.IsNullOrEmpty(encounter.BossNodePath))
+        {
+            return;
+        }
+
+        UsesSpineRef(mapPoint) = false;
+        if (SpineSpriteField.GetValue(mapPoint) is CanvasItem spineSprite)
+        {
+            spineSprite.Visible = false;
+        }
+
+        var imagePath = DoormakerAssets.IsDoormakerBoss(encounter)
+            ? DoormakerAssets.BossIconTexturePath
+            : encounter.BossNodePath + ".png";
+        var outlinePath = DoormakerAssets.IsDoormakerBoss(encounter)
+            ? DoormakerAssets.BossIconOutlineTexturePath
+            : encounter.BossNodePath + "_outline.png";
+
+        SetTexture(GetPlaceholderImage(mapPoint), imagePath);
+        SetTexture(GetPlaceholderOutline(mapPoint), outlinePath);
     }
 
     private static void RefreshThirdBossColorSafely(NBossMapPoint mapPoint)
@@ -561,7 +699,9 @@ public static class ThirdBossPatches
             return;
         }
 
-        var texture = PreloadManager.Cache.GetAsset<Texture2D>(path) ?? GD.Load<Texture2D>(path);
+        var texture = PreloadManager.Cache.GetAsset<Texture2D>(path) ??
+                      GD.Load<Texture2D>(path) ??
+                      DoormakerAssets.LoadTexture(path);
         if (texture != null)
         {
             textureRect.Show();
@@ -579,8 +719,96 @@ public static class ThirdBossPatches
         return PlaceholderOutlineRef(mapPoint) ?? mapPoint.GetNodeOrNull<TextureRect>("%PlaceholderOutline");
     }
 
+    private static bool ShouldHandleAct3BossMap(IRunState? runState, ActMap? map)
+    {
+        return runState != null &&
+               map != null &&
+               runState.CurrentActIndex == DoormakerBossPool.TargetActIndex &&
+               runState.CurrentActIndex < runState.Acts.Count &&
+               ReferenceEquals(runState.Map, map) &&
+               runState.Modifiers.Any(modifier =>
+                   modifier is MoreBossExtraModifier or MoreBossDoormakerModifier or MoreBossDoubleFinalBossModifier);
+    }
+
     private static bool SameCoord(MapCoord left, MapCoord right)
     {
         return left.col == right.col && left.row == right.row;
+    }
+
+    public static void RefreshDoormakerBossIcon(NBossMapPoint mapPoint, bool refreshColor)
+    {
+        try
+        {
+            if (!TryGetDoormakerEncounter(mapPoint, out var encounter) ||
+                !DoormakerAssets.IsDoormakerBoss(encounter))
+            {
+                return;
+            }
+
+            UsesSpineRef(mapPoint) = false;
+            if (SpineSpriteField.GetValue(mapPoint) is CanvasItem spineSprite)
+            {
+                spineSprite.Visible = false;
+            }
+
+            SetTexture(GetPlaceholderImage(mapPoint), DoormakerAssets.BossIconTexturePath);
+            SetTexture(GetPlaceholderOutline(mapPoint), DoormakerAssets.BossIconOutlineTexturePath);
+
+            if (refreshColor)
+            {
+                RefreshThirdBossColorSafely(mapPoint);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Failed to refresh Doormaker boss icon: {ex}");
+        }
+    }
+
+    private static bool TryGetDoormakerEncounter(NBossMapPoint mapPoint, out EncounterModel? encounter)
+    {
+        encounter = null;
+        if (ExtraBossState.TryGetThirdBoss(mapPoint.Point, out var thirdBoss))
+        {
+            encounter = thirdBoss.Encounter;
+            return true;
+        }
+
+        if (ActField.GetValue(mapPoint) is not ActModel act)
+        {
+            return false;
+        }
+
+        if (TryGetRunState(mapPoint, out var runState) &&
+            runState.Map != null)
+        {
+            if (SameCoord(runState.Map.BossMapPoint.coord, mapPoint.Point.coord))
+            {
+                encounter = act.BossEncounter;
+                return true;
+            }
+
+            if (runState.Map.SecondBossMapPoint != null &&
+                SameCoord(runState.Map.SecondBossMapPoint.coord, mapPoint.Point.coord))
+            {
+                encounter = act.SecondBossEncounter;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryGetRunState(NBossMapPoint mapPoint, out IRunState runState)
+    {
+        runState = null!;
+        var field = AccessTools.Field(typeof(NBossMapPoint), "_runState");
+        if (field?.GetValue(mapPoint) is IRunState value)
+        {
+            runState = value;
+            return true;
+        }
+
+        return false;
     }
 }

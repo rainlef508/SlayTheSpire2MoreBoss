@@ -2,23 +2,36 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 
-namespace Moreboss.Scripts.Patches;
+namespace MoreBakaOptions.Scripts.Patches;
 
 [HarmonyPatch]
 public static class DoubleFinalBossPatches
 {
     private const float DoubleBossScale = 0.75f;
+    private const float BossLaneOffsetRatio = 0.32f;
+    private const float BossGroupPadding = 35f;
+    private const float BossGroupVerticalOffset = 45f;
+    private const decimal FacedBossDamageMultiplier = 0.5m;
+    private const string FacingPowerLocKey = "MORE_BOSS_FACING_POWER";
+    private const string LeftGroupPowerLocKey = "MORE_BOSS_LEFT_GROUP_POWER";
+    private const string RightGroupPowerLocKey = "MORE_BOSS_RIGHT_GROUP_POWER";
 
     private static readonly AccessTools.FieldRef<EncounterModel, IReadOnlyList<(MonsterModel Monster, string Slot)>> MonstersWithSlotsRef =
         AccessTools.FieldRefAccess<EncounterModel, IReadOnlyList<(MonsterModel Monster, string Slot)>>("_monstersWithSlots");
@@ -26,6 +39,8 @@ public static class DoubleFinalBossPatches
         AccessTools.FieldRefAccess<NCombatRoom, List<NCreature>>("_creatureNodes");
     private static readonly MethodInfo? PositionEnemiesMethod =
         AccessTools.Method(typeof(NCombatRoom), "PositionEnemies", [typeof(List<NCreature>), typeof(float)]);
+    private static readonly ConditionalWeakTable<ICombatState, object> DirectionalPowersApplied = new();
+    private static readonly object DirectionalPowersLock = new();
 
     [HarmonyPatch(typeof(EncounterModel), nameof(EncounterModel.GenerateMonstersWithSlots))]
     [HarmonyPostfix]
@@ -108,7 +123,7 @@ public static class DoubleFinalBossPatches
         if ((runState != null && TryGetActiveDoubleFinalBoss(__instance, runState, out _)) ||
             TryGetActiveDoubleFinalBoss(__instance, GetCurrentMapPoint(), out _))
         {
-            __result += new Vector2(150f, 80f);
+            __result += Vector2.Down * 80f;
         }
     }
 
@@ -120,6 +135,83 @@ public static class DoubleFinalBossPatches
         {
             companionEncounter.OnCreatureSpawned(__result);
         }
+    }
+
+    [HarmonyPatch(typeof(Creature), nameof(Creature.AfterAddedToRoom))]
+    [HarmonyPostfix]
+    public static void AddDirectionalPowersAfterCompanionAdded(Creature __instance, ref Task __result)
+    {
+        if (__instance.Monster == null ||
+            !ExtraBossState.TryGetCompanionEncounter(__instance.Monster, out _))
+        {
+            return;
+        }
+
+        __result = AddDirectionalPowersAfterCompanionAdded(__result, __instance);
+    }
+
+    [HarmonyPatch(typeof(SurroundedPower), nameof(SurroundedPower.ModifyDamageMultiplicative))]
+    [HarmonyPostfix]
+    public static void ModifyDamageFromDirectionalDoubleBoss(
+        SurroundedPower __instance,
+        Creature target,
+        Creature? dealer,
+        ref decimal __result)
+    {
+        if (target != __instance.Owner ||
+            dealer == null ||
+            dealer.Side != CombatSide.Enemy ||
+            target.CombatState == null ||
+            !target.CombatState.Enemies.Any(IsCompanionBoss))
+        {
+            return;
+        }
+
+        var dealerIsLeft = dealer.HasPower<BackAttackLeftPower>();
+        var dealerIsRight = dealer.HasPower<BackAttackRightPower>();
+        if (!dealerIsLeft && !dealerIsRight)
+        {
+            return;
+        }
+
+        var dealerIsFaced = __instance.Facing switch
+        {
+            SurroundedPower.Direction.Left => dealerIsLeft,
+            SurroundedPower.Direction.Right => dealerIsRight,
+            _ => false
+        };
+        __result = dealerIsFaced ? FacedBossDamageMultiplier : 1m;
+    }
+
+    [HarmonyPatch(typeof(PowerModel), nameof(PowerModel.Title), MethodType.Getter)]
+    [HarmonyPostfix]
+    public static void UseDoubleBossDirectionalPowerTitle(PowerModel __instance, ref LocString __result)
+    {
+        if (TryGetDoubleBossDirectionalPowerLocKey(__instance, out var locKey))
+        {
+            __result = new LocString("powers", $"{locKey}.title");
+        }
+    }
+
+    [HarmonyPatch(typeof(PowerModel), nameof(PowerModel.Description), MethodType.Getter)]
+    [HarmonyPostfix]
+    public static void UseDoubleBossDirectionalPowerDescription(PowerModel __instance, ref LocString __result)
+    {
+        ReplaceDoubleBossDirectionalPowerDescription(__instance, ref __result);
+    }
+
+    [HarmonyPatch(typeof(PowerModel), nameof(PowerModel.SmartDescription), MethodType.Getter)]
+    [HarmonyPostfix]
+    public static void UseDoubleBossDirectionalPowerSmartDescription(PowerModel __instance, ref LocString __result)
+    {
+        ReplaceDoubleBossDirectionalPowerDescription(__instance, ref __result);
+    }
+
+    [HarmonyPatch(typeof(PowerModel), nameof(PowerModel.RemoteDescription), MethodType.Getter)]
+    [HarmonyPostfix]
+    public static void UseDoubleBossDirectionalPowerRemoteDescription(PowerModel __instance, ref LocString __result)
+    {
+        ReplaceDoubleBossDirectionalPowerDescription(__instance, ref __result);
     }
 
     [HarmonyPatch(typeof(NCombatRoom), "CreateEnemyNodes")]
@@ -152,13 +244,18 @@ public static class DoubleFinalBossPatches
             var enemyNodes = creatureNodes
                 .Where(node => node.Entity.Side == CombatSide.Enemy)
                 .ToList();
+            var primaryNodes = enemyNodes
+                .Where(node => !IsCompanionBossNode(node))
+                .ToList();
             ApplyDoubleBossScale(enemyNodes);
             ArrangeBossesWithBaseEnemyLayout(room, enemyNodes);
             ApplyDoubleBossScale(enemyNodes);
+            CenterPlayers(room, creatureNodes);
+            ArrangeBossGroups(room, primaryNodes, companionNodes);
 
             if (logResult)
             {
-                Log.Info($"Arranged double final boss nodes with base enemy layout: enemies={enemyNodes.Count}, companion={companionNodes.Count}.");
+                Log.Info($"Arranged double final boss nodes around centered players: left={primaryNodes.Count}, right={companionNodes.Count}.");
             }
         }
         catch (Exception ex)
@@ -296,6 +393,106 @@ public static class DoubleFinalBossPatches
                ExtraBossState.TryGetCompanionEncounter(monster, out _);
     }
 
+    private static bool IsCompanionBoss(Creature creature)
+    {
+        return creature.Side == CombatSide.Enemy &&
+               creature.Monster != null &&
+               ExtraBossState.TryGetCompanionEncounter(creature.Monster, out _);
+    }
+
+    private static bool TryGetDoubleBossDirectionalPowerLocKey(PowerModel power, out string locKey)
+    {
+        locKey = power switch
+        {
+            SurroundedPower => FacingPowerLocKey,
+            BackAttackLeftPower => LeftGroupPowerLocKey,
+            BackAttackRightPower => RightGroupPowerLocKey,
+            _ => string.Empty
+        };
+        if (locKey.Length == 0)
+        {
+            return false;
+        }
+
+        var owner = power.Owner;
+        return owner != null &&
+               owner.CombatState != null &&
+               owner.CombatState.Enemies.Any(IsCompanionBoss);
+    }
+
+    private static void ReplaceDoubleBossDirectionalPowerDescription(PowerModel power, ref LocString description)
+    {
+        if (TryGetDoubleBossDirectionalPowerLocKey(power, out var locKey))
+        {
+            description = new LocString("powers", $"{locKey}.description");
+        }
+    }
+
+    private static async Task AddDirectionalPowersAfterCompanionAdded(Task originalTask, Creature companion)
+    {
+        await originalTask;
+
+        try
+        {
+            var combatState = companion.CombatState;
+            if (combatState == null)
+            {
+                return;
+            }
+
+            var primaryBosses = combatState.Enemies.Where(enemy => !IsCompanionBoss(enemy)).ToList();
+            var companionBosses = combatState.Enemies.Where(IsCompanionBoss).ToList();
+            if (primaryBosses.Count == 0 || companionBosses.Count == 0 ||
+                !TryMarkDirectionalPowersApplied(combatState))
+            {
+                return;
+            }
+
+            var choiceContext = new ThrowingPlayerChoiceContext();
+            await PowerCmd.Apply<SurroundedPower>(
+                choiceContext,
+                combatState.GetOpponentsOf(companion),
+                1m,
+                companion,
+                null!,
+                false);
+            await PowerCmd.Apply<BackAttackLeftPower>(
+                choiceContext,
+                primaryBosses,
+                1m,
+                companion,
+                null!,
+                false);
+            await PowerCmd.Apply<BackAttackRightPower>(
+                choiceContext,
+                companionBosses,
+                1m,
+                companion,
+                null!,
+                false);
+
+            Log.Info($"Applied Kaiser Crab directional powers to double final boss combat: left={primaryBosses.Count}, right={companionBosses.Count}.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Failed to apply double final boss directional powers: {ex}");
+        }
+    }
+
+    private static bool TryMarkDirectionalPowersApplied(ICombatState combatState)
+    {
+        lock (DirectionalPowersLock)
+        {
+            if (DirectionalPowersApplied.TryGetValue(combatState, out _))
+            {
+                return false;
+            }
+
+            DirectionalPowersApplied.Add(combatState, new object());
+            return true;
+        }
+    }
+
     private static void ArrangeBossesWithBaseEnemyLayout(NCombatRoom room, List<NCreature> enemyNodes)
     {
         if (enemyNodes.Count == 0)
@@ -310,6 +507,74 @@ public static class DoubleFinalBossPatches
         }
 
         PositionEnemiesMethod.Invoke(room, [enemyNodes, DoubleBossScale]);
+    }
+
+    private static void CenterPlayers(NCombatRoom room, IReadOnlyList<NCreature> creatureNodes)
+    {
+        var allyNodes = creatureNodes
+            .Where(node => node.Entity.Side == CombatSide.Player)
+            .ToList();
+        if (allyNodes.Count > 0)
+        {
+            NCombatRoom.PositionPlayersAndPets(allyNodes, DoubleBossScale, true);
+        }
+    }
+
+    private static void ArrangeBossGroups(
+        NCombatRoom room,
+        IReadOnlyList<NCreature> primaryNodes,
+        IReadOnlyList<NCreature> companionNodes)
+    {
+        if (primaryNodes.Count == 0 || companionNodes.Count == 0)
+        {
+            return;
+        }
+
+        var roomSize = room.Size;
+        var roomWidth = roomSize.X > 0f ? roomSize.X : 1920f;
+        var roomTransform = room.GetGlobalTransform();
+        var inverseRoomTransform = roomTransform.AffineInverse();
+        var enemyY = primaryNodes
+            .Concat(companionNodes)
+            .Select(node => (inverseRoomTransform * node.GlobalPosition).Y)
+            .Average();
+        var centerX = roomWidth * 0.5f;
+        var laneOffset = roomWidth * BossLaneOffsetRatio;
+
+        ArrangeBossGroup(roomTransform, primaryNodes, centerX - laneOffset, enemyY);
+        ArrangeBossGroup(roomTransform, companionNodes, centerX + laneOffset, enemyY);
+    }
+
+    private static void ArrangeBossGroup(
+        Transform2D roomTransform,
+        IReadOnlyList<NCreature> nodes,
+        float centerX,
+        float centerY)
+    {
+        var orderedNodes = nodes
+            .OrderBy(node => node.Entity.CombatId ?? uint.MaxValue)
+            .ToList();
+        var widths = orderedNodes
+            .Select(GetScaledCreatureWidth)
+            .ToList();
+        var totalWidth = widths.Sum() + BossGroupPadding * Math.Max(0, orderedNodes.Count - 1);
+        var cursorX = centerX - totalWidth * 0.5f;
+
+        for (var i = 0; i < orderedNodes.Count; i++)
+        {
+            var width = widths[i];
+            var nodeCenterX = cursorX + width * 0.5f;
+            var verticalOffset = orderedNodes.Count > 1 && i % 2 == 1
+                ? -BossGroupVerticalOffset
+                : 0f;
+            orderedNodes[i].GlobalPosition = roomTransform * new Vector2(nodeCenterX, centerY + verticalOffset);
+            cursorX += width + BossGroupPadding;
+        }
+    }
+
+    private static float GetScaledCreatureWidth(NCreature node)
+    {
+        return node.Visuals.Bounds.Size.X * Math.Abs(node.Scale.X);
     }
 
     private static void ApplyDoubleBossScale(IEnumerable<NCreature> nodes)

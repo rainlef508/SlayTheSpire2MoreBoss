@@ -4,9 +4,9 @@ using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Random;
 using MegaCrit.Sts2.Core.Runs;
-using Moreboss.Scripts.Patches;
+using MoreBakaOptions.Scripts.Patches;
 
-namespace Moreboss.Scripts.Modifiers;
+namespace MoreBakaOptions.Scripts.Modifiers;
 
 public abstract class ExtraBossModifierBase : ModifierModel
 {
@@ -38,7 +38,7 @@ public abstract class ExtraBossModifierBase : ModifierModel
             .Select(encounter => encounter!.Id)
             .ToHashSet();
 
-        var bossOptions = act.AllBossEncounters
+        var bossOptions = DoormakerBossPool.GetBossEncounters(runState, act, actIndex)
             .Where(encounter => !excludedBosses.Contains(encounter.Id))
             .OrderBy(encounter => encounter.Id.ToString())
             .ToList();
@@ -59,8 +59,12 @@ public abstract class ExtraBossModifierBase : ModifierModel
         if (!act.HasSecondBoss)
         {
             act.SetSecondBossEncounter(extraBoss);
-            return RecreateMapWithSecondBoss(runState, map, act, actIndex, firstBoss, extraBoss);
+            var newMap = RecreateMapWithSecondBoss(runState, map, act, actIndex, firstBoss, extraBoss);
+            ExtraBossState.RegisterActBosses(act, newMap);
+            return newMap;
         }
+
+        ExtraBossState.RegisterActBosses(act, map);
 
         if (!ShouldUseThirdBossSlot(runState))
         {
@@ -85,6 +89,8 @@ public abstract class ExtraBossModifierBase : ModifierModel
             return map;
         }
 
+        ExtraBossState.RegisterActBosses(act, map);
+
         if (!ShouldUseThirdBossSlot(runState))
         {
             if (act.SecondBossEncounter != null)
@@ -99,7 +105,7 @@ public abstract class ExtraBossModifierBase : ModifierModel
             .Where(encounter => encounter != null)
             .Select(encounter => encounter!.Id)
             .ToHashSet();
-        var bossOptions = act.AllBossEncounters
+        var bossOptions = DoormakerBossPool.GetBossEncounters(runState, act, actIndex)
             .Where(encounter => !excludedBosses.Contains(encounter.Id))
             .OrderBy(encounter => encounter.Id.ToString())
             .ToList();
@@ -119,7 +125,7 @@ public abstract class ExtraBossModifierBase : ModifierModel
 
     private static EncounterModel? SelectExtraBoss(IRunState runState, System.Collections.Generic.IReadOnlyList<EncounterModel> bossOptions, int actIndex)
     {
-        var rng = new Rng(runState.Rng.Seed, $"moreboss_act_{actIndex + 1}_extra_boss");
+        var rng = new Rng(runState.Rng.Seed, $"MoreBakaOptions_act_{actIndex + 1}_extra_boss");
         return rng.NextItem(bossOptions);
     }
 

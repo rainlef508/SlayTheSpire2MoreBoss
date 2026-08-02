@@ -10,13 +10,13 @@ config_version=5
 
 [application]
 
-config/name="moreboss"
+config/name="MoreBakaOptions"
 config/features=PackedStringArray("4.5", "C#", "Mobile")
 config/icon="res://icon.svg"
 
 [dotnet]
 
-project/assembly_name="moreboss"
+project/assembly_name="MoreBakaOptions"
 
 [rendering]
 
