@@ -3,9 +3,12 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Assets;
+using MegaCrit.Sts2.Core.Bindings.MegaSpine;
+using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
@@ -22,6 +25,12 @@ namespace MoreBakaOptions.Scripts.Patches;
 [HarmonyPatch]
 public static class ThirdBossPatches
 {
+    private const string DoubleBossVisualDonorMeta = "MoreBakaOptionsDoubleBossVisualDonor";
+    private const string DoubleBossCompanionVisualName = "MoreBakaOptionsDoubleBossCompanionVisual";
+    private const float DoubleBossIconScale = 0.6f;
+    private const float DoubleBossIconHorizontalOffset = 48f;
+
+    private static readonly ConditionalWeakTable<NBossMapPoint, DoubleBossMapIconVisualState> DoubleBossMapIconVisuals = new();
     private static readonly AccessTools.FieldRef<NMapScreen, Control> PointsRef =
         AccessTools.FieldRefAccess<NMapScreen, Control>("_points");
     private static readonly AccessTools.FieldRef<NMapScreen, IRunState> RunStateRef =
@@ -40,10 +49,20 @@ public static class ThirdBossPatches
         AccessTools.FieldRefAccess<NBossMapPoint, TextureRect>("_placeholderOutline");
     private static readonly FieldInfo SpineSpriteField =
         AccessTools.Field(typeof(NBossMapPoint), "_spineSprite");
+    private static readonly FieldInfo SpriteContainerField =
+        AccessTools.Field(typeof(NBossMapPoint), "_spriteContainer");
     private static readonly FieldInfo AnimControllerField =
         AccessTools.Field(typeof(NBossMapPoint), "_animController");
+    private static readonly FieldInfo MaterialField =
+        AccessTools.Field(typeof(NBossMapPoint), "_material");
     private static readonly FieldInfo ActField =
         AccessTools.Field(typeof(NBossMapPoint), "_act");
+    private static readonly FieldInfo ScreenField =
+        AccessTools.Field(typeof(NMapPoint), "_screen");
+    private static readonly FieldInfo BlackLayerColorField =
+        AccessTools.Field(typeof(NBossMapPoint), "_blackLayerColor");
+    private static readonly FieldInfo MapColorField =
+        AccessTools.Field(typeof(NBossMapPoint), "_mapColor");
     private static readonly FieldInfo MapPointDictionaryField =
         AccessTools.Field(typeof(NMapScreen), "_mapPointDictionary");
     private static readonly FieldInfo PathsField =
@@ -272,20 +291,46 @@ public static class ThirdBossPatches
         try
         {
             var runState = RunManager.Instance?.DebugOnlyGetState();
+            var hasExtraBossModifier = runState?.Modifiers.Any(modifier =>
+                modifier is MoreBossExtraModifier or MoreBossDoormakerModifier) == true;
+            var hasDoubleFinalBossModifier = runState?.Modifiers.Any(modifier =>
+                modifier is MoreBossDoubleFinalBossModifier) == true;
             if (runState == null ||
                 runState.CurrentActIndex != DoormakerBossPool.TargetActIndex ||
-                !runState.Modifiers.Any(modifier => modifier is MoreBossExtraModifier or MoreBossDoormakerModifier) ||
+                (!hasExtraBossModifier && !hasDoubleFinalBossModifier) ||
                 runState.CurrentActIndex >= runState.Acts.Count ||
                 !ReferenceEquals(runState.Acts[runState.CurrentActIndex], __instance))
             {
                 return;
             }
 
-            __result = __result
-                .Concat(__instance.AllBossEncounters.SelectMany(encounter => encounter.MapNodeAssetPaths))
-                .Concat(DoormakerAssets.AssetPaths)
-                .Distinct()
-                .ToList();
+            IEnumerable<string> extraPaths = [];
+            if (hasExtraBossModifier)
+            {
+                extraPaths = extraPaths
+                    .Concat(__instance.AllBossEncounters.SelectMany(encounter => encounter.MapNodeAssetPaths))
+                    .Concat(DoormakerAssets.AssetPaths);
+            }
+
+            if (hasDoubleFinalBossModifier)
+            {
+                if (ExtraBossState.TryGetDoubleFinalBoss(runState.Map, out var doubleBoss))
+                {
+                    extraPaths = extraPaths
+                        .Concat(doubleBoss.PrimaryEncounter.MapNodeAssetPaths)
+                        .Concat(doubleBoss.CompanionEncounter.MapNodeAssetPaths);
+                }
+                else
+                {
+                    // Map registration normally precedes asset collection. Keep a broad fallback so a
+                    // different map-generation mod cannot leave the companion icon unloaded.
+                    extraPaths = extraPaths
+                        .Concat(__instance.AllBossEncounters.SelectMany(encounter => encounter.MapNodeAssetPaths))
+                        .Concat(DoormakerAssets.AssetPaths);
+                }
+            }
+
+            __result = __result.Concat(extraPaths).Distinct().ToList();
         }
         catch (Exception ex)
         {
@@ -398,6 +443,7 @@ public static class ThirdBossPatches
             {
                 RefreshRegisteredBossIcon(node, true);
                 RefreshDoormakerBossIcon(node, true);
+                RefreshDoubleFinalBossMapIcon(node);
             }
         }
         catch (Exception ex)
@@ -531,12 +577,14 @@ public static class ThirdBossPatches
         RefreshRegisteredBossIcon(__instance, false);
         RefreshThirdBossIcon(__instance, false);
         RefreshDoormakerBossIcon(__instance, false);
+        RefreshDoubleFinalBossMapIcon(__instance);
     }
 
     [HarmonyPatch(typeof(NBossMapPoint), "RefreshColorInstantly")]
     [HarmonyPrefix]
     public static bool SkipUnsafeThirdBossColorRefresh(NBossMapPoint __instance)
     {
+        RefreshDoubleFinalBossMapIconColor(__instance);
         if (!ExtraBossState.TryGetThirdBoss(__instance.Point, out _))
         {
             return true;
@@ -612,6 +660,183 @@ public static class ThirdBossPatches
         }
     }
 
+    private static void RefreshDoubleFinalBossMapIcon(NBossMapPoint mapPoint)
+    {
+        if (mapPoint.HasMeta(DoubleBossVisualDonorMeta) ||
+            !ExtraBossState.TryGetDoubleFinalBoss(mapPoint.Point, out var data))
+        {
+            return;
+        }
+
+        if (DoubleBossMapIconVisuals.TryGetValue(mapPoint, out _))
+        {
+            RefreshDoubleFinalBossMapIconColor(mapPoint);
+            return;
+        }
+
+        NBossMapPoint? visualDonor = null;
+        Node2D? detachedCompanionVisual = null;
+        var companionVisualAttached = false;
+        try
+        {
+            if (ScreenField.GetValue(mapPoint) is not NMapScreen mapScreen ||
+                !TryGetRunState(mapPoint, out var runState) ||
+                SpriteContainerField.GetValue(mapPoint) is not Node2D primaryContainer)
+            {
+                Log.Warn("Skipped double final boss map icon because the base map point was not fully initialized.");
+                return;
+            }
+
+            if (primaryContainer.GetNodeOrNull<Node2D>(DoubleBossCompanionVisualName) is { } staleVisual)
+            {
+                primaryContainer.RemoveChild(staleVisual);
+                staleVisual.QueueFree();
+            }
+
+            visualDonor = NBossMapPoint.Create(data.Point, mapScreen, runState);
+            visualDonor.Name = "MoreBakaOptionsDoubleBossVisualDonor";
+            visualDonor.Visible = false;
+            visualDonor.MouseFilter = Control.MouseFilterEnum.Ignore;
+            visualDonor.FocusMode = Control.FocusModeEnum.None;
+            visualDonor.ProcessMode = Node.ProcessModeEnum.Disabled;
+            visualDonor.SetMeta(DoubleBossVisualDonorMeta, true);
+
+            // Adding the hidden donor initializes the stock Spine/texture fields. It is never entered
+            // into NMapScreen's map-point dictionary and therefore cannot become a second map button.
+            mapPoint.AddChild(visualDonor);
+            RefreshBossIcon(visualDonor, data.CompanionEncounter);
+
+            if (SpriteContainerField.GetValue(visualDonor) is not Node2D companionContainer)
+            {
+                throw new InvalidOperationException("The stock boss map point did not expose its sprite container.");
+            }
+
+            detachedCompanionVisual = companionContainer;
+            var companionImage = GetPlaceholderImage(visualDonor);
+            var companionOutline = GetPlaceholderOutline(visualDonor);
+            var companionMaterial = MaterialField.GetValue(visualDonor) as ShaderMaterial;
+            var companionUsesSpine = UsesSpineRef(visualDonor);
+
+            ClearRuntimeOwners(companionContainer);
+            companionContainer.Name = DoubleBossCompanionVisualName;
+            companionContainer.UniqueNameInOwner = false;
+            // The donor lives under a hidden map point, so preserving its global transform converts
+            // map-scroll coordinates into a huge local offset. Discard that transform and place the
+            // visual explicitly inside the real boss point's sprite container.
+            companionContainer.Reparent(primaryContainer, false);
+            companionContainer.Position = new Vector2(DoubleBossIconHorizontalOffset, 0f);
+            companionContainer.Rotation = 0f;
+            companionContainer.Skew = 0f;
+            companionContainer.Scale = Vector2.One * DoubleBossIconScale;
+            companionContainer.Visible = true;
+            companionVisualAttached = true;
+
+            ApplyPrimaryDoubleBossIconLayout(mapPoint);
+
+            var visualState = new DoubleBossMapIconVisualState(
+                companionContainer,
+                companionImage,
+                companionOutline,
+                companionMaterial,
+                companionUsesSpine);
+            DoubleBossMapIconVisuals.Add(mapPoint, visualState);
+            RefreshDoubleFinalBossMapIconColor(mapPoint);
+            Log.Info($"Showing double final boss map icons for {data.PrimaryEncounter.Id} and {data.CompanionEncounter.Id}.");
+        }
+        catch (Exception ex)
+        {
+            if (companionVisualAttached &&
+                detachedCompanionVisual != null &&
+                GodotObject.IsInstanceValid(detachedCompanionVisual))
+            {
+                detachedCompanionVisual.GetParent()?.RemoveChild(detachedCompanionVisual);
+                detachedCompanionVisual.QueueFree();
+            }
+
+            Log.Warn($"Could not add the companion boss map icon; keeping the primary icon only: {ex}");
+        }
+        finally
+        {
+            if (visualDonor != null && GodotObject.IsInstanceValid(visualDonor))
+            {
+                visualDonor.QueueFree();
+            }
+        }
+    }
+
+    private static void ApplyPrimaryDoubleBossIconLayout(NBossMapPoint mapPoint)
+    {
+        var offset = new Vector2(-DoubleBossIconHorizontalOffset, 0f);
+        ApplyDoubleBossVisualTransform(SpineSpriteField.GetValue(mapPoint) as CanvasItem, offset);
+        ApplyDoubleBossVisualTransform(GetPlaceholderImage(mapPoint), offset);
+        ApplyDoubleBossVisualTransform(GetPlaceholderOutline(mapPoint), offset);
+    }
+
+    private static void ApplyDoubleBossVisualTransform(CanvasItem? visual, Vector2 offset)
+    {
+        switch (visual)
+        {
+            case Node2D node2D:
+                node2D.Position += offset;
+                node2D.Scale *= DoubleBossIconScale;
+                break;
+            case Control control:
+                control.Position += offset;
+                control.Scale *= DoubleBossIconScale;
+                break;
+        }
+    }
+
+    private static void ClearRuntimeOwners(Node node)
+    {
+        node.Owner = null;
+        node.UniqueNameInOwner = false;
+        foreach (var child in node.GetChildren())
+        {
+            ClearRuntimeOwners(child);
+        }
+    }
+
+    private static void RefreshDoubleFinalBossMapIconColor(NBossMapPoint mapPoint)
+    {
+        if (!DoubleBossMapIconVisuals.TryGetValue(mapPoint, out var visualState) ||
+            ActField.GetValue(mapPoint) is not ActModel act)
+        {
+            return;
+        }
+
+        var imageColor = mapPoint.State is MapPointState.Travelable or MapPointState.Traveled
+            ? act.MapTraveledColor
+            : act.MapUntraveledColor;
+
+        if (visualState.UsesSpine)
+        {
+            if (visualState.Material != null &&
+                BlackLayerColorField.GetValue(null) is StringName blackLayerColor &&
+                MapColorField.GetValue(null) is StringName mapColor)
+            {
+                visualState.Material.SetShaderParameter(blackLayerColor, imageColor);
+                visualState.Material.SetShaderParameter(mapColor, act.MapBgColor);
+            }
+            else
+            {
+                visualState.Container.Modulate = imageColor;
+            }
+
+            return;
+        }
+
+        if (visualState.Image != null)
+        {
+            visualState.Image.SelfModulate = imageColor;
+        }
+
+        if (visualState.Outline != null)
+        {
+            visualState.Outline.SelfModulate = act.MapBgColor;
+        }
+    }
+
     private static void RefreshBossIcon(NBossMapPoint mapPoint, EncounterModel encounter)
     {
         if (encounter.BossNodeSpineResource != null)
@@ -666,30 +891,38 @@ public static class ThirdBossPatches
 
     private static void RefreshSpineIcon(NBossMapPoint mapPoint, EncounterModel encounter)
     {
-        UsesSpineRef(mapPoint) = true;
-        GetPlaceholderImage(mapPoint)?.Hide();
-        GetPlaceholderOutline(mapPoint)?.Hide();
-
-        if (SpineSpriteField.GetValue(mapPoint) is CanvasItem spineSprite)
-        {
-            spineSprite.Visible = true;
-        }
-
-        var animController = AnimControllerField.GetValue(mapPoint);
-        if (animController == null)
+        var skeletonData = encounter.BossNodeSpineResource;
+        if (skeletonData == null)
         {
             return;
         }
 
-        AccessTools.Method(animController.GetType(), "SetSkeletonDataRes")?
-            .Invoke(animController, [encounter.BossNodeSpineResource]);
-        AccessTools.Method(animController.GetType(), "GetAnimationState")?
-            .Invoke(animController, [])?
-            .GetType()
-            .GetMethod("AddAnimation", [typeof(int), typeof(string), typeof(bool), typeof(float)])?
-            .Invoke(
-                AccessTools.Method(animController.GetType(), "GetAnimationState")?.Invoke(animController, []),
-                [0, "animation", true, 0f]);
+        UsesSpineRef(mapPoint) = true;
+        GetPlaceholderImage(mapPoint)?.Hide();
+        GetPlaceholderOutline(mapPoint)?.Hide();
+
+        var spineNode = SpineSpriteField.GetValue(mapPoint) as Node;
+        if (spineNode is CanvasItem spineSprite)
+        {
+            spineSprite.Visible = true;
+        }
+
+        if (spineNode == null || AnimControllerField.GetValue(mapPoint) is not MegaSprite animController)
+        {
+            return;
+        }
+
+        animController.SetSkeletonDataRes(skeletonData);
+        if (animController.GetNormalMaterial() is ShaderMaterial material)
+        {
+            MaterialField.SetValue(mapPoint, material);
+        }
+
+        // A newly swapped Spine skeleton may initialize on a later frame. The stock helper runs the
+        // callback immediately when ready, or defers it safely until the animation state exists.
+        spineNode.RunWhenSpineReady(
+            animController,
+            animationState => animationState.AddAnimation("animation", 0f, true, 0));
     }
 
     private static void SetTexture(TextureRect? textureRect, string path)
@@ -810,5 +1043,32 @@ public static class ThirdBossPatches
         }
 
         return false;
+    }
+
+    private sealed class DoubleBossMapIconVisualState
+    {
+        public DoubleBossMapIconVisualState(
+            Node2D container,
+            TextureRect? image,
+            TextureRect? outline,
+            ShaderMaterial? material,
+            bool usesSpine)
+        {
+            Container = container;
+            Image = image;
+            Outline = outline;
+            Material = material;
+            UsesSpine = usesSpine;
+        }
+
+        public Node2D Container { get; }
+
+        public TextureRect? Image { get; }
+
+        public TextureRect? Outline { get; }
+
+        public ShaderMaterial? Material { get; }
+
+        public bool UsesSpine { get; }
     }
 }

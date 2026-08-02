@@ -92,8 +92,9 @@ public static class DoubleFinalBossPatches
                 return;
             }
 
+            var companionEncounter = data.CompanionEncounter.ToMutable();
             __result = __result
-                .Concat(data.CompanionEncounter.GetAssetPaths(runState))
+                .Concat(companionEncounter.GetAssetPaths(runState))
                 .Distinct()
                 .ToList();
         }
