@@ -151,6 +151,38 @@ public static class DoubleFinalBossPatches
         __result = AddDirectionalPowersAfterCompanionAdded(__result, __instance);
     }
 
+    [HarmonyPatch(typeof(PowerCmd), nameof(PowerCmd.Remove), [typeof(PowerModel)])]
+    [HarmonyPrefix]
+    public static bool PreserveDirectionalGroupPowerDuringPhaseChange(
+        PowerModel power,
+        ref Task __result)
+    {
+        if (!ShouldPreserveDirectionalGroupPower(power))
+        {
+            return true;
+        }
+
+        // The left/right powers are structural group markers in a double-boss combat. Some
+        // multi-form bosses (such as Doormaker) clear all of their powers while changing form.
+        // Treat that removal as a no-op so the player can still face this boss group afterward.
+        __result = Task.CompletedTask;
+        return false;
+    }
+
+    [HarmonyPatch(typeof(PowerModel), nameof(PowerModel.ShouldPowerBeRemovedAfterOwnerDeath))]
+    [HarmonyPostfix]
+    public static void PreserveDirectionalGroupPowerThroughBossRevival(
+        PowerModel __instance,
+        ref bool __result)
+    {
+        if (__result && ShouldPreserveDirectionalGroupPower(__instance))
+        {
+            // Test Subject changes form by dying without leaving combat. Its normal death cleanup
+            // removes ordinary powers, so keep the structural group marker through that cleanup.
+            __result = false;
+        }
+    }
+
     [HarmonyPatch(typeof(SurroundedPower), nameof(SurroundedPower.ModifyDamageMultiplicative))]
     [HarmonyPostfix]
     public static void ModifyDamageFromDirectionalDoubleBoss(
@@ -399,6 +431,20 @@ public static class DoubleFinalBossPatches
         return creature.Side == CombatSide.Enemy &&
                creature.Monster != null &&
                ExtraBossState.TryGetCompanionEncounter(creature.Monster, out _);
+    }
+
+    private static bool ShouldPreserveDirectionalGroupPower(PowerModel power)
+    {
+        if (power is not (BackAttackLeftPower or BackAttackRightPower))
+        {
+            return false;
+        }
+
+        var owner = power.Owner;
+        return owner != null &&
+               owner.Side == CombatSide.Enemy &&
+               owner.CombatState != null &&
+               owner.CombatState.Enemies.Any(IsCompanionBoss);
     }
 
     private static bool TryGetDoubleBossDirectionalPowerLocKey(PowerModel power, out string locKey)
